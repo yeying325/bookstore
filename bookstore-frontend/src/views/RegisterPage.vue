@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import { API_BASE } from '../services/api'
 
 const router = useRouter()
 
@@ -31,7 +32,7 @@ const handleRegister = async () => {
 
   try {
     // 2. 发送注册请求到后端
-    const response = await axios.post('http://localhost:8080/api/register', {
+    const response = await axios.post(`${API_BASE}/register`, {
       username: username.value,
       password: password.value,
       email: email.value,

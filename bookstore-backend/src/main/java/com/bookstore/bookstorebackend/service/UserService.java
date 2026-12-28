@@ -1,10 +1,12 @@
 package com.bookstore.bookstorebackend.service;
 
 import com.bookstore.bookstorebackend.entity.User;
+import com.bookstore.bookstorebackend.repository.CartItemRepository;
 import com.bookstore.bookstorebackend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,6 +17,9 @@ public class UserService {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private CartItemRepository cartItemRepository;
 
     /**
      * 用户登录
@@ -115,11 +120,14 @@ public class UserService {
      *
      * @return true=删除成功，false=用户不存在或是保留账号
      */
+    @Transactional
     public boolean deleteUser(Integer id) {
         User user = findById(id);
         if (user == null || isReservedUsername(user.getUsername())) {
             return false;
         }
+        // 用户被删除后，其购物车也一并清理
+        cartItemRepository.deleteByUsername(user.getUsername());
         userRepository.deleteById(id);
         return true;
     }

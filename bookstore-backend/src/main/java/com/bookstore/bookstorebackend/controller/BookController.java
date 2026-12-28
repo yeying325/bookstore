@@ -18,9 +18,9 @@ import java.util.Map;
 /**
  * 书籍接口：数据全部来自 MySQL 的 books 表。
  *
- * GET /api/books                    首页：全部书籍
+ * GET /api/books                    首页：全部书籍（含实时累计销量 soldQuantity）
  * GET /api/books?filter=recommend   推荐：is_recommend = 1
- * GET /api/books?filter=hot         热门：is_hot = 1
+ * GET /api/books?filter=hot         热门：按累计已售数量从高到低取前三本
  * GET /api/books/3                  详情页：某一本书的详细信息 + 评分统计
  */
 @RestController

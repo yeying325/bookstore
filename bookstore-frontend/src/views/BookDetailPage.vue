@@ -12,6 +12,9 @@
         <button class="logout-btn" @click="handleLogout">退出登录</button>
       </div>
     </header>
+    <div v-if="cartMsg" class="cart-toast" :class="{ error: cartMsgType === 'error' }">
+      {{ cartMsg }}
+    </div>
 
     <div class="detail-body">
       <p v-if="loading" class="state-tip">正在加载书籍信息...</p>
@@ -31,7 +34,7 @@
 
             <div class="detail-flags">
               <span v-if="book.recommend" class="mini-flag">书店推荐</span>
-              <span v-if="book.hot" class="mini-flag hot">热门</span>
+              <span v-if="book.soldQuantity > 0" class="mini-flag hot">已售 {{ book.soldQuantity }} 本</span>
               <span class="rating-chip">
                 {{ starsText(summary.average) }}
                 <b>{{ summary.count === 0 ? '暂无评分' : averageText + ' 分' }}</b>
@@ -52,7 +55,15 @@
                 <button class="fav-btn" :class="{ active: isFavorite }" @click="toggleFavorite">
                   {{ isFavorite ? '★ 已收藏' : '☆ 收藏' }}
                 </button>
-                <button class="buy-btn">加入购物车</button>
+                <button
+                  type="button"
+                  class="buy-btn"
+                  :class="{ added: cartQuantity > 0 && !isSoldOut, 'sold-out': isSoldOut }"
+                  :disabled="!canAddToCart"
+                  @click="addToCart"
+                >
+                  {{ buyButtonText }}
+                </button>
               </div>
             </div>
 
@@ -64,6 +75,10 @@
               <li>
                 <span class="fact-label">上架时间</span>
                 <span class="fact-value">{{ formatTime(book.createTime) }}</span>
+              </li>
+              <li>
+                <span class="fact-label">剩余库存</span>
+                <span class="fact-value" :class="{ 'stock-empty': isSoldOut }">{{ stockText }}</span>
               </li>
               <li>
                 <span class="fact-label">读者评分</span>
@@ -183,14 +198,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import { API_BASE } from '../services/api'
+import { addCartItem, getCart, getCartErrorMessage } from '../services/cart'
+import { recordBrowse } from '../services/history'
 
 const route = useRoute()
 const router = useRouter()
-
-const API_BASE = 'http://localhost:8080/api'
 
 // 路由里的书籍 id：/book/3 -> 3
 const bookId = route.params.id
@@ -327,6 +343,23 @@ const loadPage = async () => {
   await Promise.all([fetchBook(), fetchReviews()])
   fillFormWithMyReview()
   loading.value = false
+  // 只有书籍真实存在、详情页成功展示时才记录一次浏览；记录失败不影响页面其它功能
+  if (book.value && !loadError.value) {
+    recordVisit()
+  }
+}
+
+let browseRecorded = false
+const recordVisit = async () => {
+  if (browseRecorded || !book.value?.id || !localStorage.getItem('username')) {
+    return
+  }
+  browseRecorded = true
+  try {
+    await recordBrowse(username.value, book.value.id)
+  } catch (error) {
+    console.warn('记录浏览历史失败:', error)
+  }
 }
 
 // 如果当前用户已经写过评价，就把内容填回表单，方便直接修改
@@ -448,6 +481,87 @@ const toggleFavorite = () => {
   localStorage.setItem(favoriteStorageKey(), JSON.stringify(favoriteIds.value))
 }
 
+/* ==================== 购物车（保存在后端，按账号隔离） ==================== */
+
+const cartQuantity = ref(0)
+const addingToCart = ref(false)
+const cartMsg = ref('')
+const cartMsgType = ref('info')
+let cartMsgTimer = null
+
+const stockOf = computed(() => {
+  const value = Number(book.value?.stock)
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+})
+
+const isSoldOut = computed(() => stockOf.value <= 0)
+
+const hasReachedStockLimit = computed(() => {
+  return stockOf.value > 0 && cartQuantity.value >= stockOf.value
+})
+
+const canAddToCart = computed(() => {
+  return !addingToCart.value && !isSoldOut.value && !hasReachedStockLimit.value
+})
+
+const stockText = computed(() => isSoldOut.value ? '已告罄' : `${stockOf.value} 本`)
+
+const buyButtonText = computed(() => {
+  if (isSoldOut.value) {
+    return '告罄'
+  }
+  if (addingToCart.value) {
+    return '加入中...'
+  }
+  if (hasReachedStockLimit.value) {
+    return '已达库存上限'
+  }
+  return cartQuantity.value > 0 ? `已加入购物车 · ${cartQuantity.value} 本` : '加入购物车'
+})
+
+const showCartMsg = (text, type = 'info') => {
+  cartMsg.value = text
+  cartMsgType.value = type
+  if (cartMsgTimer) {
+    clearTimeout(cartMsgTimer)
+  }
+  cartMsgTimer = setTimeout(() => {
+    cartMsg.value = ''
+  }, 2600)
+}
+
+const loadCartQuantity = async () => {
+  try {
+    const snapshot = await getCart(username.value)
+    const item = (snapshot.items || []).find(row => Number(row.bookId) === Number(bookId))
+    cartQuantity.value = Number(item?.quantity) || 0
+  } catch (error) {
+    console.error('加载购物车数量出错:', error)
+  }
+}
+
+const addToCart = async () => {
+  if (!canAddToCart.value) {
+    return
+  }
+  addingToCart.value = true
+  cartMsg.value = ''
+  try {
+    const snapshot = await addCartItem(username.value, Number(bookId), 1)
+    const item = (snapshot.items || []).find(row => Number(row.bookId) === Number(bookId))
+    cartQuantity.value = Number(item?.quantity) || 0
+    showCartMsg(`《${book.value?.title || '这本书'}》已加入购物车，共 ${cartQuantity.value} 本`)
+  } catch (error) {
+    console.error('加入购物车出错:', error)
+    showCartMsg(getCartErrorMessage(error, '加入购物车失败，请确认后端服务已启动'), 'error')
+    if (error.code === 409) {
+      fetchBook()
+    }
+  } finally {
+    addingToCart.value = false
+  }
+}
+
 /* ==================== 页面跳转 ==================== */
 
 const goHome = () => {
@@ -465,6 +579,13 @@ const handleLogout = () => {
 onMounted(() => {
   loadFavorites()
   loadPage()
+  loadCartQuantity()
+})
+
+onBeforeUnmount(() => {
+  if (cartMsgTimer) {
+    clearTimeout(cartMsgTimer)
+  }
 })
 </script>
 
@@ -553,6 +674,28 @@ onMounted(() => {
   font-size: 12px;
   padding: 3px 10px;
   border-radius: 999px;
+}
+
+.cart-toast {
+  position: fixed;
+  top: 76px;
+  right: 28px;
+  z-index: 100;
+  max-width: min(380px, calc(100vw - 40px));
+  padding: 11px 16px;
+  color: #1e8449;
+  background-color: rgba(240, 250, 244, 0.98);
+  border: 1px solid #a9dfbf;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cart-toast.error {
+  color: #c0392b;
+  background-color: #fdecea;
+  border-color: #f3c1bb;
 }
 
 /* 内容区 */
@@ -754,6 +897,30 @@ onMounted(() => {
   background-color: #2980b9;
 }
 
+.buy-btn.added {
+  color: #1e8449;
+  background-color: #e8f6ef;
+  box-shadow: inset 0 0 0 1px #b8dec8;
+}
+
+.buy-btn.added:hover:not(:disabled) {
+  color: #196f3d;
+  background-color: #d9f0e3;
+}
+
+.buy-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.buy-btn.sold-out,
+.buy-btn.sold-out:hover {
+  color: #7f8c8d;
+  background-color: #e5e7eb;
+  box-shadow: none;
+  opacity: 1;
+}
+
 .detail-facts {
   list-style: none;
   margin: 4px 0 0;
@@ -776,6 +943,11 @@ onMounted(() => {
 
 .fact-value {
   color: #2c3e50;
+}
+
+.fact-value.stock-empty {
+  color: #c0392b;
+  font-weight: 600;
 }
 
 /* 评论区 */
