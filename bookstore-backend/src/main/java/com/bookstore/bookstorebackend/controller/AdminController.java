@@ -8,6 +8,7 @@ import com.bookstore.bookstorebackend.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Map;
  *   GET    /api/admin/books            查看全部书籍
  *   POST   /api/admin/books            加入书籍（存进数据库）
  *   PUT    /api/admin/books/{id}       修改价格 / 简介 / 书名 / 作者等
+ *   PUT    /api/admin/books/{id}/stock 补货，直接修改剩余库存
  *   DELETE /api/admin/books/{id}       删除书籍
  *   POST   /api/admin/books/{id}/tags  给书籍加标签
  *   DELETE /api/admin/books/{id}/tags  删除书籍的某个标签
@@ -68,11 +70,47 @@ public class AdminController {
         if (book.getAuthor() == null || book.getAuthor().isBlank()) {
             return error(400, "作者不能为空");
         }
+        if (book.getStock() != null
+                && (book.getStock() < 0 || book.getStock() > BookService.MAX_STOCK)) {
+            return error(400, "库存数量必须在 0 到 " + BookService.MAX_STOCK + " 之间");
+        }
         Book saved = bookService.createBook(book);
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
         result.put("message", "书籍已加入数据库");
         result.put("data", saved);
+        return result;
+    }
+
+    /**
+     * 管理员补货：把某本书的剩余数量直接设置为请求里的 stock。
+     * 允许设置为 0（表示暂时售罄），但必须是 0 到 99999 的整数。
+     */
+    @PutMapping("/books/{id}/stock")
+    public Map<String, Object> restockBook(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        Object rawStock = body == null ? null : body.get("stock");
+        Integer stock;
+        try {
+            stock = rawStock == null || rawStock.toString().isBlank()
+                    ? null
+                    : new BigDecimal(rawStock.toString().trim()).intValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            stock = null;
+        }
+        if (stock == null || stock < 0 || stock > BookService.MAX_STOCK) {
+            return error(400, "库存数量必须是 0 到 " + BookService.MAX_STOCK + " 之间的整数");
+        }
+
+        Book updated = bookService.restockBook(id, stock);
+        if (updated == null) {
+            return error(404, "这本书不存在");
+        }
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("message", "《" + updated.getTitle() + "》补货成功，当前库存 " + updated.getStock() + " 本");
+        result.put("data", updated);
         return result;
     }
 

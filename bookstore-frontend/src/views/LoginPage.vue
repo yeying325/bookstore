@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios' // 1. 引入 axios
+import { API_BASE } from '../services/api'
 
 const router = useRouter()
 
@@ -19,7 +20,7 @@ const handleLogin = async () => { // 2. 将函数改为 async
 
   try {
     // 3. 发送登录请求到你的后端接口
-    const response = await axios.post('http://localhost:8080/api/login', {
+    const response = await axios.post(`${API_BASE}/login`, {
       username: username.value,
       password: password.value
     });

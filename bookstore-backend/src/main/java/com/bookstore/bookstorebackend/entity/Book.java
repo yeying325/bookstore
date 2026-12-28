@@ -41,8 +41,20 @@ public class Book {
     @Column(name = "is_recommend", nullable = false)
     private Boolean recommend = false;
 
+    /** 早期手动热门标记，仅为兼容旧数据保留；热门榜单已改为按累计销量实时计算 */
     @Column(name = "is_hot", nullable = false)
     private Boolean hot = false;
+
+    /** 剩余库存。加入购物车不扣减，只有结算成功时才扣减；0 表示告罄 */
+    @Column(nullable = false)
+    private Integer stock = 20;
+
+    /**
+     * 累计已售数量，来自 purchase_history_items 的实时汇总，不保存在 books 表里。
+     * 仅用于接口返回给前端展示销量和计算热门榜单。
+     */
+    @Transient
+    private Integer soldQuantity = 0;
 
     @Column(name = "create_time", updatable = false)
     private LocalDateTime createTime;
@@ -120,6 +132,22 @@ public class Book {
 
     public void setHot(Boolean hot) {
         this.hot = hot;
+    }
+
+    public Integer getStock() {
+        return stock;
+    }
+
+    public void setStock(Integer stock) {
+        this.stock = stock;
+    }
+
+    public Integer getSoldQuantity() {
+        return soldQuantity;
+    }
+
+    public void setSoldQuantity(Integer soldQuantity) {
+        this.soldQuantity = soldQuantity == null ? 0 : soldQuantity;
     }
 
     public LocalDateTime getCreateTime() {

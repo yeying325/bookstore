@@ -3,6 +3,7 @@ import LoginPage from '../views/LoginPage.vue'
 import HomePage from '../views/HomePage.vue'
 import RegisterPage from '../views/RegisterPage.vue'
 import BookDetailPage from '../views/BookDetailPage.vue'
+import CartPage from '../views/CartPage.vue'
 
 const routes = [
   {
@@ -25,6 +26,12 @@ const routes = [
     path: '/book/:id',
     name: 'BookDetail',
     component: BookDetailPage,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/cart',
+    name: 'Cart',
+    component: CartPage,
     meta: { requiresAuth: true }
   },
   {  

@@ -9,6 +9,9 @@
         <button class="logout-btn" @click="handleLogout">退出登录</button>
       </div>
     </header>
+    <div v-if="cartMsg" class="cart-toast" :class="{ error: cartMsgType === 'error' }">
+      {{ cartMsg }}
+    </div>
 
     <!-- 2. 主体内容区 -->
     <div class="main-content">
@@ -36,6 +39,25 @@
         >
           热门
         </div>
+        <div class="menu-item cart-menu" @click="goToCart">
+          <span>购物车</span>
+          <span v-if="cartItemCount > 0" class="cart-count">{{ cartItemCount > 99 ? '99+' : cartItemCount }}</span>
+        </div>
+        <div
+          class="menu-item"
+          :class="{ active: currentMenu === 'history' }"
+          @click="currentMenu = 'history'"
+        >
+          历史记录
+        </div>
+        <div
+          v-if="isAdmin"
+          class="menu-item"
+          :class="{ active: currentMenu === 'statistics' }"
+          @click="currentMenu = 'statistics'"
+        >
+          数据统计
+        </div>
         
         <div 
           class="menu-item bottom-item" 
@@ -48,13 +70,13 @@
 
       <!-- 4. 右侧内容展示区 -->
       <main class="content-area">
-        <h3 class="area-title">{{ currentMenu === 'home' ? '全部书籍' : currentMenu === 'recommend' ? '为你推荐' : currentMenu === 'hot' ? '热门榜单' : '个人中心' }}</h3>
+        <h3 class="area-title">{{ areaTitle }}</h3>
         
         <!-- 根据 currentMenu 的值，条件渲染不同的内容 -->
 
         <!-- 书籍数据加载状态：数据来自后端 MySQL 的 books 表 -->
-        <p v-if="booksLoading && currentMenu !== 'mine'" class="state-tip">正在从数据库加载书籍...</p>
-        <p v-else-if="booksError && currentMenu !== 'mine'" class="state-tip error">{{ booksError }}</p>
+        <p v-if="booksLoading && isBookMenu" class="state-tip">正在从数据库加载书籍...</p>
+        <p v-else-if="booksError && isBookMenu" class="state-tip error">{{ booksError }}</p>
         <template v-else>
 
         <!-- 首页：展示全部书籍 -->
@@ -81,7 +103,14 @@
                   >
                     {{ isFavorite(book.id) ? '★ 已收藏' : '☆ 收藏' }}
                   </button>
-                  <button class="buy-btn" @click.stop>加入购物车</button>
+                  <button
+                    class="buy-btn"
+                    :class="{ added: cartQuantities[book.id] > 0 && !isOutOfStock(book), 'sold-out': isOutOfStock(book) }"
+                    :disabled="!canAddToCart(book)"
+                    @click.stop="addToCart(book)"
+                  >
+                    {{ cartButtonText(book) }}
+                  </button>
                 </div>
               </div>
             </div>
@@ -138,7 +167,14 @@
                       >
                         {{ isFavorite(book.id) ? '★ 已收藏' : '☆ 收藏' }}
                       </button>
-                      <button class="buy-btn" @click.stop>加入购物车</button>
+                      <button
+                        class="buy-btn"
+                        :class="{ added: cartQuantities[book.id] > 0 && !isOutOfStock(book), 'sold-out': isOutOfStock(book) }"
+                        :disabled="!canAddToCart(book)"
+                        @click.stop="addToCart(book)"
+                      >
+                        {{ cartButtonText(book) }}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -172,7 +208,14 @@
                       >
                         {{ isFavorite(book.id) ? '★ 已收藏' : '☆ 收藏' }}
                       </button>
-                      <button class="buy-btn" @click.stop>加入购物车</button>
+                      <button
+                        class="buy-btn"
+                        :class="{ added: cartQuantities[book.id] > 0 && !isOutOfStock(book), 'sold-out': isOutOfStock(book) }"
+                        :disabled="!canAddToCart(book)"
+                        @click.stop="addToCart(book)"
+                      >
+                        {{ cartButtonText(book) }}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -181,19 +224,30 @@
           </section>
         </div>
         
-        <!-- 热门：只展示标记为 hot 的书籍 -->
-        <div v-else-if="currentMenu === 'hot'" class="book-grid">
+        <!-- 热门：按购买明细实时汇总销量，从高到低只展示前三本 -->
+        <div v-else-if="currentMenu === 'hot'" class="book-grid hot-grid">
+          <p class="hot-rank-tip">
+            <span class="hot-rank-title">🔥 实时销量榜</span>
+            根据已成功购买的数量从高到低排列，只展示最热门的三本书；销量相同时按书籍编号排序。
+          </p>
+          <p v-if="hotBooks.length === 0" class="state-tip hot-empty">书架里还没有书籍，暂时无法生成热门榜单。</p>
           <div
             class="book-card clickable"
-            v-for="book in hotBooks"
+            v-for="(book, index) in hotBooks"
             :key="book.id"
             title="点击查看书籍详情"
             @click="openBookDetail(book)"
           >
-            <div class="book-cover" :style="{ background: book.coverColor }">{{ book.title }}</div>
+            <div class="book-cover" :style="{ background: book.coverColor }">
+              <span class="hot-rank-badge" :class="'rank-' + (index + 1)">TOP {{ index + 1 }}</span>
+              <span class="hot-cover-title">{{ book.title }}</span>
+            </div>
             <div class="book-info">
               <h4 class="book-title">{{ book.title }}</h4>
               <p class="book-author">{{ book.author }}</p>
+              <p class="hot-sold-line">
+                <span>已售 <b>{{ soldQuantityOf(book) }}</b> 本</span>
+              </p>
               <p class="book-intro">{{ book.intro }}</p>
               <div class="book-price">
                 <span class="price-tag">{{ formatPrice(book.price) }}</span>
@@ -205,13 +259,29 @@
                   >
                     {{ isFavorite(book.id) ? '★ 已收藏' : '☆ 收藏' }}
                   </button>
-                  <button class="buy-btn" @click.stop>加入购物车</button>
+                  <button
+                    class="buy-btn"
+                    :class="{ added: cartQuantities[book.id] > 0 && !isOutOfStock(book), 'sold-out': isOutOfStock(book) }"
+                    :disabled="!canAddToCart(book)"
+                    @click.stop="addToCart(book)"
+                  >
+                    {{ cartButtonText(book) }}
+                  </button>
                 </div>
               </div>
             </div>
           </div>
         </div>
         
+        <!-- 数据统计：仅管理员可见，展示标签售卖占比饼图和全部账号的购买明细 -->
+        <StatisticsPanel
+          v-else-if="currentMenu === 'statistics' && isAdmin"
+          :admin-token="adminToken"
+        />
+
+        <!-- 历史记录：浏览与购买两类记录分开统计，由独立组件加载展示 -->
+        <HistoryPanel v-else-if="currentMenu === 'history'" :username="username" />
+
         <!-- 我的：个人资料与阅读偏好 -->
         <div v-else class="mine-page">
           <section class="profile-card">
@@ -389,6 +459,10 @@
                   <input v-model="newBook.price" type="number" step="0.01" min="0" placeholder="如 38.00" />
                 </div>
                 <div class="form-row">
+                  <label>初始库存</label>
+                  <input v-model.number="newBook.stock" type="number" step="1" min="0" max="99999" placeholder="默认 20 本" />
+                </div>
+                <div class="form-row">
                   <label>简介</label>
                   <input v-model="newBook.intro" type="text" placeholder="一句话简介" />
                 </div>
@@ -402,7 +476,6 @@
                 </div>
                 <div class="form-row checkbox-row">
                   <label><input type="checkbox" v-model="newBook.recommend" /> 放到“推荐”</label>
-                  <label><input type="checkbox" v-model="newBook.hot" /> 放到“热门”</label>
                 </div>
                 <button class="admin-btn primary" @click="submitNewBook">保存到数据库</button>
               </div>
@@ -419,8 +492,9 @@
                       </p>
                       <p class="admin-item-sub">
                         {{ book.author }} · {{ formatPrice(book.price) }}
+                        <span class="stock-pill" :class="{ empty: stockOf(book) <= 0 }">{{ stockLabel(book) }}</span>
                         <span v-if="book.recommend" class="mini-flag">推荐</span>
-                        <span v-if="book.hot" class="mini-flag hot">热门</span>
+                        <span class="sales-pill">已售 {{ soldQuantityOf(book) }} 本</span>
                       </p>
                       <div class="tag-list">
                         <span class="tag-item tag-editable" v-for="tag in book.tags" :key="tag">
@@ -433,6 +507,24 @@
                   </div>
 
                   <div class="admin-actions">
+                    <span class="restock-label">补货</span>
+                    <input
+                      class="tag-input stock-input"
+                      v-model.number="stockInputs[book.id]"
+                      type="number"
+                      min="0"
+                      max="99999"
+                      step="1"
+                      :placeholder="`当前 ${stockOf(book)}`"
+                      @keyup.enter="restockBook(book)"
+                    />
+                    <button
+                      class="admin-btn"
+                      :disabled="!!restockingIds[book.id]"
+                      @click="restockBook(book)"
+                    >
+                      {{ restockingIds[book.id] ? '保存中...' : '补货' }}
+                    </button>
                     <input
                       class="tag-input"
                       v-model="tagInputs[book.id]"
@@ -471,7 +563,6 @@
                     </div>
                     <div class="form-row checkbox-row">
                       <label><input type="checkbox" v-model="editForm.recommend" /> 放到“推荐”</label>
-                      <label><input type="checkbox" v-model="editForm.hot" /> 放到“热门”</label>
                     </div>
                     <button class="admin-btn primary" @click="submitEdit(book)">保存修改</button>
                   </div>
@@ -582,20 +673,37 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import { API_BASE } from '../services/api'
+import { addCartItem, getCart, getCartErrorMessage } from '../services/cart'
+import HistoryPanel from '../components/HistoryPanel.vue'
+import StatisticsPanel from '../components/StatisticsPanel.vue'
 
+const route = useRoute()
 const router = useRouter()
 const username = ref(localStorage.getItem('username') || '用户')
-const currentMenu = ref('home')
-
-// 后端接口地址
-const API_BASE = 'http://localhost:8080/api'
 
 // 登录身份：role = 'admin' 时是管理员模式（由登录接口返回，存在 localStorage 里）
 const role = ref(localStorage.getItem('role') || 'user')
 const isAdmin = computed(() => role.value === 'admin')
+
+// 数据统计只对管理员开放，普通用户即使手动改地址栏参数也进不去
+const regularMenus = ['home', 'recommend', 'hot', 'history', 'mine']
+const allowedMenus = isAdmin.value ? [...regularMenus, 'statistics'] : regularMenus
+const currentMenu = ref(allowedMenus.includes(route.query.menu) ? route.query.menu : 'home')
+const areaTitles = {
+  home: '全部书籍',
+  recommend: '为你推荐',
+  hot: '热门榜单',
+  history: '历史记录',
+  statistics: '数据统计',
+  mine: '个人中心'
+}
+const areaTitle = computed(() => areaTitles[currentMenu.value] || '全部书籍')
+// 只有书籍列表页需要等待书籍接口；历史记录与个人中心不依赖书籍列表
+const isBookMenu = computed(() => ['home', 'recommend', 'hot'].includes(currentMenu.value))
 
 // 管理员令牌：调用 /api/admin/** 接口时必须带上
 const adminToken = localStorage.getItem('adminToken') || ''
@@ -622,6 +730,14 @@ const contactMsgType = ref('info')
 // 用户收藏的书籍 id（按账号保存在浏览器本地）
 const favoriteIds = ref([])
 
+// 当前账号的购物车：角标显示总件数，各按钮显示这本书已经加入了几本
+const cartItemCount = ref(0)
+const cartQuantities = reactive({})
+const addingBookIds = reactive({})
+const cartMsg = ref('')
+const cartMsgType = ref('info')
+let cartMsgTimer = null
+
 /* ==================== 管理员模式用到的数据 ==================== */
 
 // 管理员看到的用户列表
@@ -644,8 +760,8 @@ const newBook = reactive({
   intro: '',
   tags: '',
   coverColor: '#5e81ac',
-  recommend: false,
-  hot: false
+  stock: 20,
+  recommend: false
 })
 
 // 正在修改的书籍 id 和表单内容
@@ -656,12 +772,15 @@ const editForm = reactive({
   price: '',
   intro: '',
   coverColor: '#5e81ac',
-  recommend: false,
-  hot: false
+  recommend: false
 })
 
 // 每本书对应的“新标签”输入框，键是书籍 id
 const tagInputs = reactive({})
+
+// 管理员为每本书填写的补货后库存，以及正在保存的书籍 id
+const stockInputs = reactive({})
+const restockingIds = reactive({})
 
 // “创建用户”表单
 const showAddUserForm = ref(false)
@@ -891,7 +1010,7 @@ const saveContact = async () => {
   }
 }
 
-// 从后端数据库读取书籍列表（首页展示全部，推荐/热门用数据库里的标记过滤）
+// 从后端读取书籍列表，每本书都带有实时汇总的累计销量 soldQuantity
 const fetchBooks = async () => {
   booksLoading.value = true
   booksError.value = ''
@@ -899,6 +1018,13 @@ const fetchBooks = async () => {
     const response = await axios.get(`${API_BASE}/books`)
     if (response.data.code === 200) {
       books.value = response.data.data || []
+      if (isAdmin.value) {
+        books.value.forEach((book) => {
+          if (stockInputs[book.id] === undefined) {
+            stockInputs[book.id] = stockOf(book)
+          }
+        })
+      }
     } else {
       booksError.value = response.data.message || '获取书籍失败'
     }
@@ -934,6 +1060,97 @@ const formatTime = (value) => {
 // 点击书籍卡片：跳转到这本书的详情页
 const openBookDetail = (book) => {
   router.push(`/book/${book.id}`)
+}
+
+/* ==================== 购物车（保存在后端，按账号隔离） ==================== */
+
+const showCartMsg = (text, type = 'info') => {
+  cartMsg.value = text
+  cartMsgType.value = type
+  if (cartMsgTimer) {
+    clearTimeout(cartMsgTimer)
+  }
+  cartMsgTimer = setTimeout(() => {
+    cartMsg.value = ''
+  }, 2600)
+}
+
+// 用后端返回的最新快照刷新角标和每本书的已加入数量
+const applyCartSnapshot = (snapshot) => {
+  cartItemCount.value = Number(snapshot?.totalQuantity) || 0
+  Object.keys(cartQuantities).forEach((key) => {
+    delete cartQuantities[key]
+  })
+  ;(snapshot?.items || []).forEach((item) => {
+    cartQuantities[item.bookId] = Number(item.quantity) || 0
+  })
+}
+
+const loadCart = async () => {
+  try {
+    applyCartSnapshot(await getCart(username.value))
+  } catch (error) {
+    console.error('加载购物车出错:', error)
+  }
+}
+
+const stockOf = (book) => {
+  const stock = Number(book?.stock)
+  return Number.isFinite(stock) ? Math.max(0, Math.floor(stock)) : 0
+}
+
+const isOutOfStock = (book) => stockOf(book) <= 0
+
+const hasReachedStockLimit = (book) => {
+  const stock = stockOf(book)
+  return stock > 0 && Number(cartQuantities[book.id] || 0) >= stock
+}
+
+const canAddToCart = (book) => {
+  return !addingBookIds[book.id] && !isOutOfStock(book) && !hasReachedStockLimit(book)
+}
+
+const cartButtonText = (book) => {
+  if (isOutOfStock(book)) {
+    return '告罄'
+  }
+  if (addingBookIds[book.id]) {
+    return '加入中...'
+  }
+  if (hasReachedStockLimit(book)) {
+    return '已达库存上限'
+  }
+  const quantity = Number(cartQuantities[book.id] || 0)
+  return quantity > 0 ? `已加入 ${quantity}` : '加入购物车'
+}
+
+const stockLabel = (book) => {
+  return isOutOfStock(book) ? '已告罄' : `库存 ${stockOf(book)} 本`
+}
+
+const addToCart = async (book) => {
+  if (!canAddToCart(book)) {
+    return
+  }
+  addingBookIds[book.id] = true
+  cartMsg.value = ''
+  try {
+    const snapshot = await addCartItem(username.value, book.id, 1)
+    applyCartSnapshot(snapshot)
+    showCartMsg(`《${book.title}》已加入购物车，共 ${cartQuantities[book.id]} 本`)
+  } catch (error) {
+    console.error('加入购物车出错:', error)
+    showCartMsg(getCartErrorMessage(error, '加入购物车失败，请确认后端服务已启动'), 'error')
+    if (error.code === 409) {
+      fetchBooks()
+    }
+  } finally {
+    delete addingBookIds[book.id]
+  }
+}
+
+const goToCart = () => {
+  router.push('/cart')
 }
 
 // 收藏数据的读取与写入（localStorage 按账号隔离）
@@ -979,7 +1196,13 @@ const applyBook = (updated) => {
   if (index === -1) {
     books.value.push(updated)
   } else {
-    books.value[index] = updated
+    // 修改价格、库存等操作不会改变销量，保留原列表里已加载的累计销量
+    const previous = books.value[index]
+    books.value[index] = {
+      ...previous,
+      ...updated,
+      soldQuantity: previous.soldQuantity ?? updated.soldQuantity ?? 0
+    }
   }
 }
 
@@ -1003,8 +1226,8 @@ const submitNewBook = async () => {
       // 标签按英文逗号拆分，后端会存成“科幻,中国文学”这样的字符串
       tags: newBook.tags.split(',').map(tag => tag.trim()).filter(Boolean),
       coverColor: newBook.coverColor,
-      recommend: newBook.recommend,
-      hot: newBook.hot
+      stock: newBook.stock === '' || newBook.stock === null ? null : Number(newBook.stock),
+      recommend: newBook.recommend
     }, { headers: adminHeaders() })
 
     if (response.data.code === 200) {
@@ -1014,8 +1237,8 @@ const submitNewBook = async () => {
       newBook.price = ''
       newBook.intro = ''
       newBook.tags = ''
+      newBook.stock = 20
       newBook.recommend = false
-      newBook.hot = false
       showAddBookForm.value = false
       fetchBooks()
     } else {
@@ -1024,6 +1247,41 @@ const submitNewBook = async () => {
   } catch (error) {
     console.error('加入书籍出错:', error)
     showAdminMsg(readErrorMessage(error, '加入书籍失败，请确认后端服务已启动'), 'error')
+  }
+}
+
+// 管理员补货：直接把这本书的剩余库存修改为输入的数量
+const restockBook = async (book) => {
+  if (restockingIds[book.id]) {
+    return
+  }
+  const rawStock = stockInputs[book.id]
+  const stock = Number(rawStock)
+  if (rawStock === '' || rawStock === null || rawStock === undefined || !Number.isInteger(stock) || stock < 0 || stock > 99999) {
+    showAdminMsg('库存数量必须是 0 到 99999 之间的整数', 'error')
+    return
+  }
+
+  restockingIds[book.id] = true
+  try {
+    const response = await axios.put(
+      `${API_BASE}/admin/books/${book.id}/stock`,
+      { stock },
+      { headers: adminHeaders() }
+    )
+    if (response.data.code === 200) {
+      const updated = response.data.data
+      applyBook(updated)
+      stockInputs[book.id] = stockOf(updated)
+      showAdminMsg(response.data.message || `《${book.title}》补货成功`)
+    } else {
+      showAdminMsg(response.data.message || '修改库存失败', 'error')
+    }
+  } catch (error) {
+    console.error('修改库存出错:', error)
+    showAdminMsg(readErrorMessage(error, '修改库存失败，请确认后端服务已启动'), 'error')
+  } finally {
+    delete restockingIds[book.id]
   }
 }
 
@@ -1040,7 +1298,6 @@ const startEdit = (book) => {
   editForm.intro = book.intro || ''
   editForm.coverColor = book.coverColor || '#5e81ac'
   editForm.recommend = !!book.recommend
-  editForm.hot = !!book.hot
 }
 
 // 保存修改：PUT /api/admin/books/{id}
@@ -1052,8 +1309,7 @@ const submitEdit = async (book) => {
       price: editForm.price === '' ? null : Number(editForm.price),
       intro: editForm.intro,
       coverColor: editForm.coverColor,
-      recommend: editForm.recommend,
-      hot: editForm.hot
+      recommend: editForm.recommend
     }, { headers: adminHeaders() })
 
     if (response.data.code === 200) {
@@ -1078,12 +1334,14 @@ const deleteBook = async (book) => {
     const response = await axios.delete(`${API_BASE}/admin/books/${book.id}`, { headers: adminHeaders() })
     if (response.data.code === 200) {
       books.value = books.value.filter(item => item.id !== book.id)
+      delete stockInputs[book.id]
       // 收藏里也去掉这本书
       favoriteIds.value = favoriteIds.value.filter(id => id !== book.id)
       localStorage.setItem(favoriteStorageKey(), JSON.stringify(favoriteIds.value))
       if (editingId.value === book.id) {
         editingId.value = null
       }
+      loadCart()
       showAdminMsg(`《${book.title}》已删除`)
     } else {
       showAdminMsg(response.data.message || '删除失败', 'error')
@@ -1254,6 +1512,7 @@ const isReservedUser = (user) => (user.username || '').toLowerCase() === 'admin'
 onMounted(() => {
   fetchProfile()
   fetchBooks()
+  loadCart()
   loadFavorites()
   loadPreferenceTags()
   // 管理员模式额外加载用户列表
@@ -1263,9 +1522,26 @@ onMounted(() => {
   }
 })
 
-// 使用 computed 计算属性，自动过滤出“热门”的书籍
+onBeforeUnmount(() => {
+  if (cartMsgTimer) {
+    clearTimeout(cartMsgTimer)
+  }
+})
+
+// 累计已售数量，后端没有返回时按 0 处理
+const soldQuantityOf = (book) => {
+  const value = Number(book?.soldQuantity)
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
+// 热门榜单：按累计已售数量从高到低排序，销量相同按书籍编号升序，只取前三本
 const hotBooks = computed(() => {
-  return books.value.filter(book => book.hot)
+  return [...books.value]
+    .sort((a, b) => {
+      const bySales = soldQuantityOf(b) - soldQuantityOf(a)
+      return bySales !== 0 ? bySales : Number(a.id) - Number(b.id)
+    })
+    .slice(0, 3)
 })
 
 const handleLogout = () => {
@@ -1373,6 +1649,51 @@ const handleLogout = () => {
   border-top: 1px solid #e0e0e0;
 }
 
+.cart-menu {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cart-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background-color: #e67e22;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cart-toast {
+  position: fixed;
+  top: 76px;
+  right: 28px;
+  z-index: 100;
+  max-width: min(360px, calc(100vw - 40px));
+  padding: 11px 16px;
+  color: #1e8449;
+  background-color: rgba(240, 250, 244, 0.98);
+  border: 1px solid #a9dfbf;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cart-toast.error {
+  color: #c0392b;
+  background-color: #fdecea;
+  border-color: #f3c1bb;
+}
+
 /* 右侧内容区 */
 .content-area {
   flex: 1;
@@ -1437,6 +1758,7 @@ const handleLogout = () => {
 }
 
 .book-cover {
+  position: relative;
   height: 160px;
   display: flex;
   justify-content: center;
@@ -1445,6 +1767,88 @@ const handleLogout = () => {
   font-size: 20px;
   font-weight: bold;
   text-shadow: 1px 1px 3px rgba(0,0,0,0.3);
+}
+
+/* 热门销量榜：说明条、名次角标和已售数量 */
+.hot-rank-tip {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 13px 18px;
+  color: #7c5a3c;
+  background: rgba(255, 248, 240, 0.96);
+  border: 1px solid #f3d4b5;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: left;
+}
+
+.hot-rank-title {
+  margin-right: 8px;
+  color: #c2410c;
+  font-weight: 700;
+}
+
+.hot-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.hot-rank-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  color: #9a3412;
+  background: rgba(255, 247, 237, 0.95);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  line-height: 1.5;
+  text-shadow: none;
+}
+
+.hot-rank-badge.rank-1 {
+  color: #7c2d12;
+  background: #fde68a;
+}
+
+.hot-rank-badge.rank-2 {
+  color: #334155;
+  background: #e2e8f0;
+}
+
+.hot-rank-badge.rank-3 {
+  color: #7c2d12;
+  background: #fed7aa;
+}
+
+.hot-cover-title {
+  padding: 0 10px;
+  text-align: center;
+}
+
+.hot-sold-line {
+  margin: -4px 0 10px;
+}
+
+.hot-sold-line span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 9px;
+  color: #c2410c;
+  background: #fff1e6;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hot-sold-line b {
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .book-info {
@@ -1500,6 +1904,30 @@ const handleLogout = () => {
 }
 .buy-btn:hover {
   background-color: #2980b9;
+}
+
+.buy-btn.added {
+  color: #1e8449;
+  background-color: #e8f6ef;
+  box-shadow: inset 0 0 0 1px #b8dec8;
+}
+
+.buy-btn.added:hover:not(:disabled) {
+  color: #196f3d;
+  background-color: #d9f0e3;
+}
+
+.buy-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.buy-btn.sold-out,
+.buy-btn.sold-out:hover {
+  color: #7f8c8d;
+  background-color: #e5e7eb;
+  box-shadow: none;
+  opacity: 1;
 }
 
 /* 卡片上的收藏按钮 */
@@ -2136,6 +2564,31 @@ const handleLogout = () => {
   color: #c0392b;
 }
 
+.stock-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  color: #1e8449;
+  background-color: rgba(46, 204, 113, 0.13);
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.stock-pill.empty {
+  color: #c0392b;
+  background-color: rgba(231, 76, 60, 0.13);
+}
+
+.sales-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  color: #b9530b;
+  background-color: rgba(230, 126, 34, 0.14);
+  border-radius: 4px;
+  font-size: 11px;
+}
+
 .tag-empty {
   font-size: 12px;
   color: #bdc3c7;
@@ -2183,6 +2636,17 @@ const handleLogout = () => {
 
 .tag-input:focus {
   border-color: #3498db;
+}
+
+.restock-label {
+  color: #b9770e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stock-input {
+  width: 86px;
+  box-sizing: border-box;
 }
 
 .edit-form {
