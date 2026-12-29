@@ -8,6 +8,7 @@ const router = useRouter()
 
 const username = ref('')
 const password = ref('')
+const showPassword = ref(false)
 const errorMsg = ref('')
 
 const handleLogin = async () => { // 2. 将函数改为 async
@@ -80,7 +81,42 @@ const handleLogin = async () => { // 2. 将函数改为 async
 
       <div class="form-group">
         <label>密码</label>
-        <input type="password" v-model="password" placeholder="请输入密码" />
+        <div class="password-input-wrap">
+          <input
+            :type="showPassword ? 'text' : 'password'"
+            v-model="password"
+            placeholder="请输入密码"
+            autocomplete="current-password"
+          />
+          <button
+            type="button"
+            class="password-toggle"
+            :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+            :aria-pressed="showPassword"
+            @click="showPassword = !showPassword"
+          >
+            <svg v-if="showPassword" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 4.2A10.5 10.5 0 0112 4c5 0 8.5 4.5 9.5 6-.4.6-1.1 1.7-2.2 2.8M6.2 6.2C4.5 7.4 3.2 9 2.5 10c1 1.5 4 5.5 8.5 6 .9.1 1.8 0 2.7-.1"
+              />
+            </svg>
+            <svg v-else aria-hidden="true" viewBox="0 0 24 24" width="16" height="16">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"
+              />
+              <circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="2" />
+            </svg>
+            <span>{{ showPassword ? '隐藏' : '显示' }}</span>
+          </button>
+        </div>
       </div>
 
       <button class="login-btn" @click="handleLogin">登 录</button>
@@ -160,6 +196,43 @@ const handleLogin = async () => { // 2. 将函数改为 async
 .form-group input:focus {
   border-color: #667eea;
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.15);
+}
+
+.password-input-wrap {
+  position: relative;
+}
+
+.password-input-wrap input {
+  padding-right: 74px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #5b6fd6;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.password-toggle:hover {
+  color: #4054bf;
+  background-color: rgba(102, 126, 234, 0.1);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid #667eea;
+  outline-offset: 1px;
 }
 
 .login-btn {

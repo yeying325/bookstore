@@ -79,8 +79,91 @@
         <p v-else-if="booksError && isBookMenu" class="state-tip error">{{ booksError }}</p>
         <template v-else>
 
+        <!-- 首页：按书名 / 作者搜索，也可以点击标签筛选 -->
+        <section v-if="currentMenu === 'home'" class="catalog-tools" aria-label="搜索与筛选书籍">
+          <div class="catalog-search-row">
+            <div class="catalog-search-box">
+              <svg class="catalog-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+                <circle cx="10.8" cy="10.8" r="6.3" fill="none" stroke="currentColor" stroke-width="2" />
+                <path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input
+                v-model="searchQuery"
+                class="catalog-search-input"
+                type="search"
+                placeholder="搜索书名或作者，如：三体、东野圭吾"
+                aria-label="按书名或作者搜索"
+                autocomplete="off"
+              />
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="catalog-search-clear"
+                aria-label="清空搜索关键词"
+                title="清空搜索"
+                @click="searchQuery = ''"
+              >
+                ×
+              </button>
+            </div>
+            <button
+              v-if="hasCatalogFilters"
+              type="button"
+              class="catalog-reset"
+              @click="clearCatalogFilters"
+            >
+              重置筛选
+            </button>
+          </div>
+
+          <div v-if="bookTagFilters.length > 0" class="tag-filter">
+            <span class="tag-filter-label">按标签筛选</span>
+            <div class="tag-filter-list" role="group" aria-label="书籍标签">
+              <button
+                v-for="option in bookTagFilters"
+                :key="option.tag"
+                type="button"
+                class="tag-filter-btn"
+                :class="{ active: selectedTag === option.tag }"
+                :aria-pressed="selectedTag === option.tag"
+                @click="toggleTagFilter(option.tag)"
+              >
+                {{ option.tag }}
+                <span class="tag-filter-count">{{ option.count }}</span>
+              </button>
+            </div>
+          </div>
+
+          <p class="catalog-result" role="status" aria-live="polite">
+            <template v-if="hasCatalogFilters">
+              找到 <strong>{{ displayBooks.length }}</strong> 本符合条件的书籍
+              <span v-if="trimmedSearchQuery"> · 关键词「{{ trimmedSearchQuery }}」</span>
+              <span v-if="selectedTag"> · 标签「{{ selectedTag }}」</span>
+            </template>
+            <template v-else>
+              书架共 <strong>{{ books.length }}</strong> 本书，可输入书名或作者搜索，也可点击标签筛选。
+            </template>
+          </p>
+        </section>
+
         <!-- 首页：展示全部书籍 -->
         <div v-if="currentMenu === 'home'" class="book-grid">
+          <div v-if="displayBooks.length === 0" class="catalog-empty">
+            <p class="catalog-empty-title">
+              {{ hasCatalogFilters ? '没有找到符合条件的书籍' : '书架里还没有书籍' }}
+            </p>
+            <p v-if="hasCatalogFilters" class="catalog-empty-tip">
+              试试更换关键词或标签，也可以清空当前筛选查看全部书籍。
+            </p>
+            <button
+              v-if="hasCatalogFilters"
+              type="button"
+              class="catalog-reset primary"
+              @click="clearCatalogFilters"
+            >
+              清空筛选
+            </button>
+          </div>
           <div
             class="book-card clickable"
             v-for="book in displayBooks"
@@ -801,9 +884,6 @@ const favoriteBooks = computed(() => {
   return books.value.filter(book => favoriteIds.value.includes(book.id))
 })
 
-// 首页展示全部书籍（推荐、热门各自有单独的列表）
-const displayBooks = computed(() => books.value)
-
 /* ==================== 偏好标签（由用户自己设置） ==================== */
 
 // 用户自己设置的喜好标签，按账号保存在浏览器本地
@@ -885,6 +965,75 @@ const allBookTags = computed(() => {
   })
   return Array.from(tagSet)
 })
+
+/* ==================== 首页搜索与标签筛选 ==================== */
+
+// 搜索书名或作者；多个关键词用空格分隔，需要全部命中（不区分英文大小写）
+const searchQuery = ref('')
+const selectedTag = ref('')
+
+const normalizeSearchText = (value) => String(value ?? '').trim().toLowerCase()
+const trimmedSearchQuery = computed(() => String(searchQuery.value ?? '').trim())
+const searchTerms = computed(() => normalizeSearchText(searchQuery.value).split(/\s+/).filter(Boolean))
+const hasCatalogFilters = computed(() => searchTerms.value.length > 0 || Boolean(selectedTag.value))
+
+const bookMatchesSearch = (book, terms) => {
+  if (terms.length === 0) {
+    return true
+  }
+  const title = normalizeSearchText(book.title)
+  const author = normalizeSearchText(book.author)
+  return terms.every(term => title.includes(term) || author.includes(term))
+}
+
+const bookHasTag = (book, tag) => {
+  if (!tag) {
+    return true
+  }
+  const wanted = normalizeTag(tag)
+  return (book.tags || []).some(item => normalizeTag(item) === wanted)
+}
+
+// 首页列表：关键词和标签同时生效，两者都满足的书籍才会展示
+const displayBooks = computed(() => {
+  return books.value.filter(book => {
+    return bookMatchesSearch(book, searchTerms.value) && bookHasTag(book, selectedTag.value)
+  })
+})
+
+// 每个标签及对应书籍数量；数量多的标签排在前面，方便选择
+const bookTagFilters = computed(() => {
+  const counts = new Map()
+  books.value.forEach(book => {
+    const seen = new Set()
+    ;(book.tags || []).forEach(rawTag => {
+      const tag = String(rawTag ?? '').trim()
+      const key = normalizeTag(tag)
+      if (!tag || seen.has(key)) {
+        return
+      }
+      seen.add(key)
+      const existing = counts.get(key)
+      if (existing) {
+        existing.count += 1
+      } else {
+        counts.set(key, { tag, count: 1 })
+      }
+    })
+  })
+  return Array.from(counts.values()).sort((a, b) => {
+    return b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN')
+  })
+})
+
+const toggleTagFilter = (tag) => {
+  selectedTag.value = normalizeTag(selectedTag.value) === normalizeTag(tag) ? '' : tag
+}
+
+const clearCatalogFilters = () => {
+  searchQuery.value = ''
+  selectedTag.value = ''
+}
 
 // 一本书命中了哪些偏好标签
 const matchedTags = (book) => {
@@ -1724,6 +1873,241 @@ const handleLogout = () => {
 
 .state-tip.error {
   color: #e74c3c;
+}
+
+/* --- 首页搜索与标签筛选 --- */
+.catalog-tools {
+  margin-bottom: 24px;
+  padding: 18px 20px;
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(31, 45, 61, 0.07);
+}
+
+.catalog-search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.catalog-search-box {
+  position: relative;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.catalog-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  transform: translateY(-50%);
+  color: #8a99a8;
+  pointer-events: none;
+}
+
+.catalog-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 42px 11px 41px;
+  color: #2c3e50;
+  background-color: #f8fafc;
+  border: 1px solid #d9e2ec;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
+}
+
+.catalog-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.catalog-search-input::placeholder {
+  color: #9aa7b4;
+}
+
+.catalog-search-input:focus {
+  background-color: #fff;
+  border-color: #3498db;
+  box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.14);
+}
+
+.catalog-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: #8492a0;
+  background-color: transparent;
+  border: none;
+  border-radius: 50%;
+  font-size: 21px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.catalog-search-clear:hover {
+  color: #2c3e50;
+  background-color: #e6edf4;
+}
+
+.catalog-search-clear:focus-visible,
+.catalog-reset:focus-visible,
+.tag-filter-btn:focus-visible {
+  outline: 2px solid #3498db;
+  outline-offset: 2px;
+}
+
+.catalog-reset {
+  padding: 9px 15px;
+  color: #4a6178;
+  background-color: #fff;
+  border: 1px solid #d5dfe9;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+}
+
+.catalog-reset:hover {
+  color: #2471a3;
+  border-color: #7fb9e4;
+  background-color: #f4faff;
+}
+
+.catalog-reset.primary {
+  color: #fff;
+  background-color: #3498db;
+  border-color: #3498db;
+}
+
+.catalog-reset.primary:hover {
+  color: #fff;
+  background-color: #2980b9;
+  border-color: #2980b9;
+}
+
+.tag-filter {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed #e1e8ef;
+}
+
+.tag-filter-label {
+  flex-shrink: 0;
+  padding-top: 4px;
+  color: #5f6f7f;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tag-filter-list {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tag-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 11px;
+  color: #42647f;
+  background-color: #f5f9fc;
+  border: 1px solid #d7e4ee;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+
+.tag-filter-btn:hover {
+  color: #1f6fa8;
+  background-color: #eaf5fc;
+  border-color: #9fcbe9;
+}
+
+.tag-filter-btn.active {
+  color: #fff;
+  background-color: #3498db;
+  border-color: #3498db;
+  box-shadow: 0 2px 6px rgba(52, 152, 219, 0.28);
+}
+
+.tag-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  color: #397aa8;
+  background-color: rgba(52, 152, 219, 0.11);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tag-filter-btn.active .tag-filter-count {
+  color: #fff;
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+.catalog-result {
+  margin: 14px 0 0;
+  color: #7b8a99;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.catalog-result strong {
+  color: #2471a3;
+  font-size: 15px;
+}
+
+.catalog-empty {
+  grid-column: 1 / -1;
+  padding: 42px 24px;
+  text-align: center;
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(31, 45, 61, 0.06);
+}
+
+.catalog-empty-title {
+  margin: 0;
+  color: #3f5368;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.catalog-empty-tip {
+  margin: 8px 0 18px;
+  color: #8a99a8;
+  font-size: 13px;
 }
 
 /* --- 书籍卡片网格布局 --- */
